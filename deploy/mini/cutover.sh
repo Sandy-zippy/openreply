@@ -12,7 +12,7 @@ MODE=${1:-}; [[ "$MODE" == rehearse || "$MODE" == go ]] || { echo "usage: $0 reh
 PG=$(brew --prefix libpq)/bin          # pg_dump 18; Homebrew psql 16 refuses Railway's PG18
 REPO=/Users/sandy/HQ/System/tools/openreply
 BK=/Users/sandy/HQ/System/tools/openreply-backups
-MINI=sandys-mac-mini.local
+MINI=mini  # Tailscale alias in ~/.ssh/config
 RW_PROJECT=64407acd-5d07-4cff-838b-d59ad2b35e39 RW_ENV=2e433be6-0dbe-494f-a0de-854b2daeb276
 RW_WORKER=2d618679-c84f-44ad-a894-f02cbb1bf2c6 RW_PG=21e8ef8b-e073-429f-ba02-20c6dc24341d
 source ~/.secrets/deploy.env
@@ -35,7 +35,7 @@ try:
 except Exception: print('')")
 DUMP=$BK/railway-prod-$(date +%Y%m%d-%H%M).dump
 if [[ -n "$OLD_URL" ]] && "$PG/pg_dump" -Fc "$OLD_URL" -f "$DUMP"; then OLD_COUNTS=$(counts "$OLD_URL")
-else DUMP=$(ls -t $BK/railway-prod-*.dump | head -1); OLD_COUNTS="(railway unreachable)"; echo "   using backup $DUMP"; fi
+else rm -f "$DUMP"; DUMP=$(ls -t $BK/railway-prod-*.dump | head -1); OLD_COUNTS="(railway unreachable)"; echo "   using backup $DUMP"; fi
 
 echo "3. Restore into Supabase"
 "$PG/pg_restore" --no-owner --no-acl --clean --if-exists -n public -d "$NEW_DATABASE_URL" "$DUMP" 2>&1 | grep -v "does not exist" || true

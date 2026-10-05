@@ -9,6 +9,7 @@ export default defineConfig({
     path: "prisma/migrations",
   },
   datasource: {
-    url: process.env["DATABASE_URL"],
+    // Migrations need Supabase's session pooler; the transaction pooler (6543) hangs migrate deploy.
+    url: process.env["DIRECT_URL"] ?? process.env["DATABASE_URL"],
   },
 });
