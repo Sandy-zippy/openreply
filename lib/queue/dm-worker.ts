@@ -234,6 +234,11 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     orderBy: { createdAt: "asc" },
   });
 
+  // A campaign bound to this post wins over an any-post campaign with the same
+  // keyword, so an any-reel copy of a keyword never double-DMs the original reel.
+  automations.sort((a, b) => Number(a.matchAnyPost) - Number(b.matchAnyPost));
+  let boundMatched = false;
+
   for (const automation of automations) {
     // "Any word" campaigns fire on every comment; otherwise require a keyword hit.
     const matchResult = automation.matchAnyWord
@@ -247,6 +252,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     if (!matchResult.matched) {
       continue;
     }
+    if (automation.matchAnyPost && boundMatched) continue;
+    if (!automation.matchAnyPost) boundMatched = true;
 
     const existingLog = await prisma.dmLog.findUnique({
       where: {
