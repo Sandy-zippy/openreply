@@ -41,6 +41,8 @@ import {
 } from "@/lib/tracking/message";
 
 const BACKOFF_DELAYS = [5 * 60 * 1000, 15 * 60 * 1000, 45 * 60 * 1000];
+// From here on every keyword follow-up carries the training link (AIML, 8 Oct 2026).
+const TRAINING_IN_FOLLOWUPS = new Date("2026-10-08T12:00:00Z");
 
 function formatError(error: unknown): string {
   if (error instanceof MetaApiError) {
@@ -991,7 +993,25 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
 
   const dedupeId = `dm:${messageId}`;
 
+  // Catch-all (matchAnyWord) DM campaigns run last and only when no keyword
+  // campaign matched, once per person. Anyone DMed since TRAINING_IN_FOLLOWUPS
+  // already got the training link in a keyword follow-up, so they're skipped too.
+  automations.sort((a, b) => Number(a.matchAnyWord) - Number(b.matchAnyWord));
+  let keywordMatched = false;
+
   for (const automation of automations) {
+    if (automation.matchAnyWord) {
+      if (keywordMatched) continue;
+      const prior = await prisma.dmLog.findFirst({
+        where: {
+          commenterId: senderId,
+          status: "SENT",
+          OR: [{ automationId: automation.id }, { createdAt: { gte: TRAINING_IN_FOLLOWUPS } }],
+        },
+        select: { id: true },
+      });
+      if (prior) continue;
+    }
     const matchResult = automation.matchAnyWord
       ? { matched: true, matchedKeyword: null }
       : matchKeywords(
@@ -1001,6 +1021,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
         );
 
     if (!matchResult.matched) continue;
+    if (!automation.matchAnyWord) keywordMatched = true;
 
     const existingLog = await prisma.dmLog.findUnique({
       where: {
