@@ -1345,15 +1345,24 @@ export function createDMWorker(): Worker<DmQueueJob> {
     void recordWorkerFailure(job, err);
   });
 
+  // A Redis outage (e.g. a hosted plan's request cap) makes BullMQ's loop fail
+  // several times a second. Record each distinct error at most once per window,
+  // or the log and the OperationalEvent table fill up with identical rows.
+  const shouldReport = createErrorThrottle(ERROR_REPORT_WINDOW_MS);
   worker.on("error", (err) => {
-    console.error("[DM Worker] Worker error:", err.message);
+    const report = shouldReport(err.message);
+    if (!report) return;
+    const suffix = report.suppressed
+      ? ` (${report.suppressed} repeats suppressed)`
+      : "";
+    console.error("[DM Worker] Worker error:", err.message + suffix);
     void prisma.operationalEvent
       .create({
         data: {
           source: "WORKER",
           level: "ERROR",
           message: `DM worker process error: ${err.message}`,
-          payload: { name: err.name },
+          payload: { name: err.name, suppressed: report.suppressed },
         },
       })
       .catch((recordError) => {
@@ -1367,3 +1376,29 @@ export function createDMWorker(): Worker<DmQueueJob> {
   return worker;
 }
 
+
+const ERROR_REPORT_WINDOW_MS = 10 * 60_000;
+
+/**
+ * Returns a gate that lets each distinct message through at most once per
+ * window. When it lets one through, it says how many repeats it swallowed since
+ * the last report, so the count is not lost.
+ */
+export function createErrorThrottle(
+  windowMs: number,
+  now: () => number = Date.now
+): (message: string) => { suppressed: number } | null {
+  const seen = new Map<string, { last: number; suppressed: number }>();
+  return (message) => {
+    const t = now();
+    const entry = seen.get(message);
+    if (entry && t - entry.last < windowMs) {
+      entry.suppressed += 1;
+      return null;
+    }
+    const suppressed = entry?.suppressed ?? 0;
+    seen.set(message, { last: t, suppressed: 0 });
+    if (seen.size > 100) seen.delete(seen.keys().next().value!);
+    return { suppressed };
+  };
+}
